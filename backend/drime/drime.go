@@ -4,7 +4,10 @@ package drime
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +17,9 @@ import (
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/fs/config/configstruct"
 	"github.com/rclone/rclone/fs/fshttp"
+	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/dircache"
+	"github.com/rclone/rclone/lib/encoder"
 	"github.com/rclone/rclone/lib/oauthutil"
 	"github.com/rclone/rclone/lib/pacer"
 	"github.com/rclone/rclone/lib/rest"
@@ -35,8 +40,9 @@ const (
 
 // Options defines the configuration for this backend
 type Options struct {
-	AccessToken string               `config:"bearer_token"`
-	Enc         encoder.MultiEncoder `config:"encoding"`
+	AccessToken  string               `config:"bearer_token"`
+	Enc          encoder.MultiEncoder `config:"encoding"`
+	RootFolderID string               `config:"root_folder_id"`
 }
 
 // ItemMeta defines metadata we cache for each Item ID
@@ -73,7 +79,6 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	root = parsePath(root)
 
 	client := fshttp.NewClient(ctx)
-	var ts *oauthutil.TokenSource
 
 	ci := fs.GetConfig(ctx)
 	f := &Fs{
@@ -132,8 +137,8 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	return f, nil
 }
 
-func (f *Fs) List(ctx context.Context, dir string) (entries DirEntries, err error) {
-	_, err := f.dirCache.FindDir(ctx, dir, true)
+func (f *Fs) Mkdir(ctx context.Context, dir string) (err error) {
+	_, err = f.dirCache.FindDir(ctx, dir, true)
 	return err
 }
 
@@ -171,27 +176,57 @@ func errorHandler(resp *http.Response) error {
 }
 
 // CreateDir makes a directory with pathID as parent and name leaf
-func (f *Fs) CreateDir(ctx context.Context, pathID int64, leaf string) (newID string, err error) {
-	// fs.Debugf(f, "CreateDir(%q, %q)\n", pathID, leaf)
-	var resp *http.Response
-	var file_entry *api.FileEntry
+func (f *Fs) CreateDir(ctx context.Context, pathID, leaf string) (newID string, err error) {
+
+	var folderCreated *api.FolderCreated
 	opts := rest.Opts{
-		Method:     "POST",
-		Path:       "/folders",
-		Parameters: fieldsValue(),
+		Method: "POST",
+		Path:   "/folders",
+	}
+
+	pathIDInt, err := strconv.ParseInt(pathID, 10, 64)
+	if err != nil {
+		return "", err
 	}
 	mkdir := api.Folders{
 		Name:     f.opt.Enc.FromStandardName(leaf),
-		ParentID: pathID,
+		ParentID: int64(pathIDInt),
 	}
 	err = f.pacer.Call(func() (bool, error) {
-		resp, err = f.srv.CallJSON(ctx, &opts, &mkdir, &file_entry)
-		return shouldRetry(ctx, resp, err)
+		_, err = f.srv.CallJSON(ctx, &opts, &mkdir, &folderCreated)
+		return false, err
 	})
 	if err != nil {
 		// fmt.Printf("...Error %v\n", err)
 		return "", err
 	}
 	// fmt.Printf("...Id %q\n", *info.Id)
-	return file_entry.ID, nil
+	fileEntryIDStr := strconv.FormatInt(folderCreated.Folder.ID, 10)
+	return fileEntryIDStr, nil
+}
+
+func (f *Fs) fileEntries(ctx context.Context, dirID string) (fileEntries []api.FileEntry, err error) {
+	err = f.pacer.Call(func() (bool, error) {
+		_, err = f.srv.CallJSON(ctx, nil, nil, &fileEntries)
+		return false, err
+	})
+	if err != nil {
+		return fileEntries, fmt.Errorf("couldn't list files: %w", err)
+	}
+
+	return fileEntries, nil
+}
+
+// FindLeaf finds a directory of name leaf in the folder with ID pathID
+func (f *Fs) FindLeaf(ctx context.Context, pathID, leaf string) (pathIDOut string, found bool, err error) {
+	// Find the leaf in pathID
+	fileEntries, err := f.fileEntries(ctx, pathID)
+	for _, entry := range fileEntries {
+		if strings.EqualFold(entry.Name, leaf) {
+			pathIDOut = strconv.FormatInt(entry.ID, 10)
+			found = true
+			break
+		}
+	}
+	return pathIDOut, found, err
 }

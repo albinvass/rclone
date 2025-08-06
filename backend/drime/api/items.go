@@ -2,38 +2,15 @@
 
 package api
 
-import (
-	"github.com/rclone/rclone/fs"
-)
-
 // FileTypes
 const (
-	Image FileType = iota
-	Folder
-	Text
-	Audio
-	Video
-	Pdf
+	FileTypeImage  = "image"
+	FileTypeFolder = "folder"
+	FileTypeText   = "text"
+	FileTypeAudio  = "audio"
+	FileTypeVideo  = "video"
+	FileTypePdf    = "pdf"
 )
-
-type fileTypeChoices struct{}
-
-func (fileTypeChoices) Choices() []string {
-	return []string{
-		Image:  "image",
-		Folder: "folder",
-		Text:   "text",
-		Audio:  "audio",
-		Video:  "video",
-		Pdf:    "pdf",
-	}
-}
-
-func (fileTypeChoices) Type() string {
-	return "string"
-}
-
-type FileType = fs.Enum[fileTypeChoices]
 
 // FileEntry describes a folder or a file as returned by Get Folder Items and others
 type FileEntry struct {
@@ -46,8 +23,8 @@ type FileEntry struct {
 	Mime        string     `json:"mime"`
 	URL         string     `json:"url"`
 	Hash        string     `json:"hash"`
-	Type        FileType   `json:"string"`
-	Description string     `json:"describtion"`
+	Type        string     `json:"type"`
+	Description string     `json:"description"`
 	DeletedAt   string     `json:"deleted_at"`
 	CreatedAt   string     `json:"created_at"`
 	UpdatedAt   string     `json:"Updated_at"`
@@ -79,4 +56,9 @@ type Tag struct {
 type Folders struct {
 	Name     string `json:"name"`
 	ParentID int64  `json:"parentId"`
+}
+
+type FolderCreated struct {
+	Status string    `json:"status"`
+	Folder FileEntry `json:"folder"`
 }
